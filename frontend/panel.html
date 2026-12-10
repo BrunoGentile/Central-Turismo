@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Panel de empresa: publicá paquetes, importá CSV y validá ventas.">
+  <title>Panel de empresa — Destinos y Viajes</title>
+  <link rel="stylesheet" href="css/estilo.css">
+  <link rel="stylesheet" href="css/componentes.css">
+  <link rel="stylesheet" href="css/buscador.css">
+</head>
+<body>
+  <a class="skip-link" href="#contenido-principal">Saltar al contenido principal</a>
+
+  <header class="site-header" role="banner">
+    <div class="container header-inner">
+      <a href="index.html" class="logo" aria-label="Destinos&amp;Viajes — Inicio">
+        <span class="logo-text">Destinos<span class="logo-accent">&amp;</span>Viajes</span>
+      </a>
+      <button class="nav-toggle" aria-label="Abrir menú de navegación" aria-expanded="false" aria-controls="main-nav">
+        <span class="hamburger" aria-hidden="true"></span>
+      </button>
+      <nav id="main-nav" class="main-nav" aria-label="Navegación principal">
+        <ul class="nav-list" role="list">
+          <li><a class="nav-link" href="index.html">Inicio</a></li>
+          <li><a class="nav-link" href="cotizacion.html">Cotizar</a></li>
+          <li><a class="nav-link active" href="panel.html" aria-current="page">Panel empresa</a></li>
+          <li><button type="button" class="nav-link" id="btn-logout">Cerrar sesión</button></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="contenido-principal">
+    <div class="container section">
+      <h1 class="section-title">Panel de empresa</h1>
+      <p id="empresa-actual" class="promo-nota"></p>
+      <div id="panel-estado" aria-live="polite"></div>
+
+      <div id="contenido-panel" hidden>
+        <div class="tabs" role="tablist" aria-label="Secciones del panel">
+          <button class="tab-btn" role="tab" type="button" id="tab-paquetes-btn" aria-selected="true" aria-controls="tab-paquetes">Mis paquetes</button>
+          <button class="tab-btn" role="tab" type="button" id="tab-carga-btn" aria-selected="false" aria-controls="tab-carga">Cargar paquete</button>
+          <button class="tab-btn" role="tab" type="button" id="tab-csv-btn" aria-selected="false" aria-controls="tab-csv">Importar CSV</button>
+          <button class="tab-btn" role="tab" type="button" id="tab-ventas-btn" aria-selected="false" aria-controls="tab-ventas">Validar ventas</button>
+        </div>
+
+        <section id="tab-paquetes" role="tabpanel" aria-labelledby="tab-paquetes-btn">
+          <h2>Mis paquetes</h2>
+          <div id="lista-estado" aria-live="polite"></div>
+          <div id="lista-contenido"></div>
+        </section>
+
+        <section id="tab-carga" role="tabpanel" aria-labelledby="tab-carga-btn" hidden>
+          <h2 id="titulo-form">Cargar paquete</h2>
+          <form id="form-paquete" novalidate>
+            <input type="hidden" id="paquete-id" name="id">
+            <div class="form-grid">
+              <div class="form-group"><label for="paq-nombre">Nombre del paquete *</label><input id="paq-nombre" name="name" required></div>
+              <div class="form-group"><label for="paq-destino">Destino *</label><input id="paq-destino" name="destination" required></div>
+              <div class="form-group"><label for="paq-region">Región</label><input id="paq-region" name="region"></div>
+              <div class="form-group"><label for="paq-pais">País</label><input id="paq-pais" name="country"></div>
+              <div class="form-group"><label for="paq-tipo">Tipo de paquete *</label>
+                <select id="paq-tipo" name="tipo_paquete" required>
+                  <option value="">--</option><option value="aventura">Aventura</option><option value="playa">Playa</option>
+                  <option value="crucero">Crucero</option><option value="naturaleza">Naturaleza</option><option value="cultural">Cultural</option>
+                </select>
+              </div>
+              <div class="form-group"><label for="paq-fecha">Fecha de salida *</label><input type="date" id="paq-fecha" name="departure_date" required></div>
+              <div class="form-group"><label for="paq-dias">Duración (días) *</label><input type="number" id="paq-dias" name="duration_days" min="1" required></div>
+              <div class="form-group"><label for="paq-noches">Noches</label><input type="number" id="paq-noches" name="duration_nights" min="0"></div>
+              <div class="form-group"><label for="paq-transporte">Transporte</label><input id="paq-transporte" name="transport"></div>
+              <div class="form-group"><label for="paq-precio">Precio *</label><input type="number" id="paq-precio" name="price" min="0" step="0.01" required></div>
+              <div class="form-group"><label for="paq-moneda">Moneda *</label><input id="paq-moneda" name="currency" maxlength="3" required></div>
+              <div class="form-group"><label for="paq-base">Base tarifaria</label><input id="paq-base" name="price_basis" value="por persona"></div>
+              <div class="form-group"><label for="paq-vig-desde">Vigencia desde *</label><input type="date" id="paq-vig-desde" name="vigencia_desde" required></div>
+              <div class="form-group"><label for="paq-vig-hasta">Vigencia hasta *</label><input type="date" id="paq-vig-hasta" name="vigencia_hasta" required></div>
+              <div class="form-group"><label for="paq-disponibilidad">Disponibilidad *</label><input id="paq-disponibilidad" name="availability" required></div>
+              <div class="form-group"><label for="paq-max">Máximo de pasajeros</label><input type="number" id="paq-max" name="max_pasajeros" min="1"></div>
+              <div class="form-group"><label for="paq-comision">Comisión (%) *</label><input type="number" id="paq-comision" name="comision_porcentaje" min="0" max="100" step="0.01" required></div>
+              <div class="form-group"><label for="paq-estado">Estado *</label>
+                <select id="paq-estado" name="status" required>
+                  <option value="active">Activa</option><option value="paused">Pausada</option>
+                  <option value="expired">Vencida</option><option value="archived">Archivada</option>
+                </select>
+              </div>
+              <div class="form-group"><label for="paq-hotel">Hotel</label><input id="paq-hotel" name="hotel"></div>
+              <div class="form-group"><label for="paq-comidas">Comidas</label><input id="paq-comidas" name="meals"></div>
+              <div class="form-group"><label for="paq-alojamiento">Tipo de alojamiento</label><input id="paq-alojamiento" name="accommodation_type"></div>
+              <div class="form-group"><label for="paq-salida-lugar">Lugar de salida</label><input id="paq-salida-lugar" name="departure_place"></div>
+              <div class="form-group"><label for="paq-impuestos">Impuestos y tasas</label><input id="paq-impuestos" name="taxes_fees_note"></div>
+              <div class="form-group"><label for="paq-financiacion">Financiación</label><input id="paq-financiacion" name="financing"></div>
+              <div class="form-group"><label for="paq-imagen">URL de imagen</label><input id="paq-imagen" name="image"></div>
+              <div class="form-group"><label for="paq-origen">URL de origen</label><input id="paq-origen" name="source_url"></div>
+              <div class="form-group form-group--ancho"><label for="paq-descripcion">Descripción</label><textarea id="paq-descripcion" name="description" rows="2"></textarea></div>
+              <div class="form-group form-group--ancho"><label for="paq-itinerario">Itinerario</label><textarea id="paq-itinerario" name="itinerary" rows="3"></textarea></div>
+              <div class="form-group form-group--ancho"><label for="paq-incluye">Servicios incluidos *</label><textarea id="paq-incluye" name="services_included" rows="3" required></textarea></div>
+              <div class="form-group form-group--ancho"><label for="paq-excluye">Servicios no incluidos</label><textarea id="paq-excluye" name="services_not_included" rows="3"></textarea></div>
+              <div class="form-group form-group--ancho"><label for="paq-cancelacion">Condiciones de cancelación *</label><textarea id="paq-cancelacion" name="cancellation_conditions" rows="3" required></textarea></div>
+              <div class="form-group checkbox-line"><input type="checkbox" id="paq-destacado" name="featured"><label for="paq-destacado">Destacado</label></div>
+              <div class="form-group checkbox-line"><input type="checkbox" id="paq-verificado" name="discount_verified"><label for="paq-verificado">Descuento verificado</label></div>
+            </div>
+            <div id="form-faltantes" hidden></div>
+            <div class="form-actions">
+              <button type="submit" class="btn btn--primary" id="btn-guardar-paquete">Publicar paquete</button>
+              <button type="button" class="btn btn--ghost" id="btn-limpiar-form">Limpiar formulario</button>
+            </div>
+            <div id="form-estado" aria-live="polite"></div>
+          </form>
+        </section>
+
+        <section id="tab-csv" role="tabpanel" aria-labelledby="tab-csv-btn" hidden>
+          <h2>Importar CSV</h2>
+          <form id="form-csv" novalidate>
+            <div class="form-group">
+              <label for="csv-archivo">Archivo CSV *</label>
+              <input type="file" id="csv-archivo" name="archivo" accept=".csv,text/csv" required>
+            </div>
+            <div class="form-actions"><button type="submit" class="btn btn--primary" id="btn-importar">Importar</button></div>
+            <div id="csv-estado" aria-live="polite"></div>
+            <div id="csv-resultado" aria-live="polite"></div>
+          </form>
+        </section>
+
+        <section id="tab-ventas" role="tabpanel" aria-labelledby="tab-ventas-btn" hidden>
+          <h2>Validar venta</h2>
+          <form id="form-venta" novalidate>
+            <div class="form-grid">
+              <div class="form-group"><label for="venta-paquete">Paquete *</label><select id="venta-paquete" name="paquete_id" required></select></div>
+              <div class="form-group"><label for="venta-cliente">Nombre del cliente *</label><input id="venta-cliente" name="cliente_nombre" required></div>
+              <div class="form-group"><label for="venta-email">Email del cliente</label><input type="email" id="venta-email" name="cliente_email"></div>
+              <div class="form-group"><label for="venta-monto">Monto *</label><input type="number" id="venta-monto" name="monto" min="0" step="0.01" required></div>
+              <div class="form-group"><label for="venta-moneda">Moneda *</label><input id="venta-moneda" name="moneda" maxlength="3" required></div>
+            </div>
+            <div id="venta-faltantes" hidden></div>
+            <div class="form-actions"><button type="submit" class="btn btn--primary">Registrar venta validada</button></div>
+            <div id="venta-estado" aria-live="polite"></div>
+          </form>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer" role="contentinfo">
+    <div class="container footer-copy">© <span id="footer-year"></span> Destinos y Viajes.</div>
+  </footer>
+
+  <script type="module" src="js/panel.js"></script>
+</body>
+</html>

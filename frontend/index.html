@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Buscá y compará paquetes turísticos de distintas empresas en un solo lugar.">
+  <title>Destinos y Viajes — Buscador de Paquetes Turísticos</title>
+  <link rel="stylesheet" href="css/estilo.css">
+  <link rel="stylesheet" href="css/componentes.css">
+  <link rel="stylesheet" href="css/buscador.css">
+</head>
+<body>
+  <a class="skip-link" href="#contenido-principal">Saltar al contenido principal</a>
+
+  <!-- ═══════════════ HEADER / NAV ═══════════════ -->
+  <header class="site-header" role="banner">
+    <div class="container header-inner">
+      <a href="index.html" class="logo" aria-label="Destinos&amp;Viajes — Inicio">
+        <span class="logo-text">Destinos<span class="logo-accent">&amp;</span>Viajes</span>
+      </a>
+
+      <button class="nav-toggle" aria-label="Abrir menú de navegación" aria-expanded="false" aria-controls="main-nav">
+        <span class="hamburger" aria-hidden="true"></span>
+      </button>
+
+      <nav id="main-nav" class="main-nav" aria-label="Navegación principal">
+        <ul class="nav-list" role="list">
+          <li><a href="index.html" class="nav-link active" aria-current="page">Inicio</a></li>
+          <li><a href="#buscador" class="nav-link">Buscador</a></li>
+          <li><a href="comparador.html" class="nav-link">Comparador</a></li>
+          <li><a href="cotizacion.html" class="nav-link">Cotizar</a></li>
+          <li><a href="panel.html" class="nav-link" id="nav-panel" hidden>Panel empresa</a></li>
+          <li><a href="login.html" class="nav-link nav-link--cta" id="nav-login">Acceso</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="contenido-principal">
+    <!-- ═══════════════ HERO ═══════════════ -->
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="container hero-inner">
+        <h1 id="hero-title" class="hero-title">Encontrá tu próximo destino</h1>
+        <p class="hero-subtitle">Compará paquetes de múltiples operadores en un solo lugar.</p>
+        <a href="#buscador" class="btn btn--primary hero-cta">Buscar paquetes</a>
+      </div>
+    </section>
+
+    <!-- ═══════════════ BUSCADOR ═══════════════ -->
+    <section id="buscador" class="section" aria-labelledby="buscador-title">
+      <div class="container">
+        <h2 id="buscador-title" class="section-title">Buscador de paquetes</h2>
+
+        <form id="form-busqueda" class="search-form" role="search" aria-label="Buscar paquetes turísticos">
+          <div class="form-grid">
+            <div class="form-group">
+              <label for="destino">Destino</label>
+              <input type="text" id="destino" name="destino" list="destinos-sugeridos" placeholder="Ej: Bariloche, Mendoza, Iguazú…" autocomplete="off">
+              <datalist id="destinos-sugeridos"></datalist>
+            </div>
+            <div class="form-group">
+              <label for="fecha_desde">Fecha desde</label>
+              <input type="date" id="fecha_desde" name="fecha_desde">
+            </div>
+            <div class="form-group">
+              <label for="fecha_hasta">Fecha hasta</label>
+              <input type="date" id="fecha_hasta" name="fecha_hasta">
+            </div>
+            <div class="form-group">
+              <label for="pasajeros">Pasajeros</label>
+              <input type="number" id="pasajeros" name="pasajeros" min="1" max="20" value="2">
+            </div>
+            <div class="form-group">
+              <label for="presupuesto_max">Presupuesto máximo</label>
+              <input type="number" id="presupuesto_max" name="presupuesto_max" min="0" step="100" placeholder="Sin límite">
+            </div>
+            <div class="form-group">
+              <label for="tipo_paquete">Tipo de paquete</label>
+              <select id="tipo_paquete" name="tipo_paquete">
+                <option value="">Todos</option>
+                <option value="aventura">Aventura</option>
+                <option value="playa">Playa</option>
+                <option value="crucero">Crucero</option>
+                <option value="naturaleza">Naturaleza</option>
+                <option value="cultural">Cultural</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn--primary btn--lg">Buscar paquetes</button>
+            <button type="button" class="btn btn--ghost" id="btn-limpiar-busqueda">Limpiar búsqueda</button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <!-- ═══════════════ RESULTADOS ═══════════════ -->
+    <section id="resultados" class="section" aria-labelledby="resultados-title">
+      <div class="container">
+        <h2 id="resultados-title" class="section-title">Resultados</h2>
+
+        <div class="filtros-rapidos" aria-label="Filtros de resultados">
+          <div class="filtro-grupo">
+            <label for="filtro-empresa">Empresa</label>
+            <select id="filtro-empresa"><option value="">Todas</option></select>
+          </div>
+          <div class="filtro-grupo">
+            <label for="filtro-moneda">Moneda</label>
+            <select id="filtro-moneda"><option value="">Todas</option></select>
+          </div>
+          <div class="filtro-grupo">
+            <label for="filtro-transporte">Transporte</label>
+            <select id="filtro-transporte"><option value="">Todos</option></select>
+          </div>
+          <div class="filtro-grupo">
+            <label for="filtro-estado">Disponibilidad</label>
+            <select id="filtro-estado"><option value="">Todas</option></select>
+          </div>
+          <div class="filtro-grupo">
+            <label for="filtro-orden">Ordenar por</label>
+            <select id="filtro-orden">
+              <option value="fecha_salida">Fecha de salida</option>
+              <option value="precio_asc">Precio (menor a mayor)</option>
+              <option value="precio_desc">Precio (mayor a menor)</option>
+              <option value="duracion">Duración</option>
+              <option value="actualizacion">Última actualización</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="resultados-barra">
+          <span class="contador" id="contador-resultados" role="status" aria-live="polite">Cargando…</span>
+          <div class="acciones-resultados">
+            <button type="button" class="btn btn--primary btn--sm" id="btn-comparar-destino" hidden>Comparar precios del destino</button>
+            <button type="button" class="btn btn--ghost btn--sm" id="btn-recargar">Actualizar resultados</button>
+          </div>
+        </div>
+
+        <div id="resumen-comparacion-destinos" class="comparacion-destinos" aria-label="Comparar precios por destino" hidden></div>
+
+        <div id="resultados-estado" aria-live="polite"></div>
+        <div id="resultados-grid" class="card-grid" aria-label="Paquetes encontrados"></div>
+
+        <p class="aviso" id="aviso-precios" hidden>
+          Los precios se muestran en la moneda y base informadas por cada empresa. No se homogeneizaron.
+        </p>
+      </div>
+    </section>
+
+    <div class="container" id="contenedor-seleccion">
+      <div class="seleccion-barra" id="barra-seleccion" hidden>
+        <strong id="texto-seleccion" role="status" aria-live="polite"></strong>
+        <div class="acciones-resultados">
+          <button type="button" class="btn btn--ghost btn--sm" id="btn-comparar">Comparar</button>
+          <button type="button" class="btn btn--primary btn--sm" id="btn-cotizar">Cotizar</button>
+          <button type="button" class="btn btn--ghost btn--sm" id="btn-vaciar-seleccion">Vaciar</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ═══════════════ LEAD / CONTACTO ═══════════════ -->
+    <section id="contacto" class="section" aria-labelledby="contacto-title">
+      <div class="container">
+        <h2 id="contacto-title" class="section-title">¿Necesitás ayuda para elegir?</h2>
+        <form id="form-lead" class="search-form" aria-label="Enviar consulta" novalidate>
+          <div class="form-grid">
+            <div class="form-group">
+              <label for="lead-nombre">Nombre y apellido *</label>
+              <input type="text" id="lead-nombre" name="nombre" required autocomplete="name">
+            </div>
+            <div class="form-group">
+              <label for="lead-email">Email *</label>
+              <input type="email" id="lead-email" name="email" required autocomplete="email">
+            </div>
+            <div class="form-group">
+              <label for="lead-telefono">Teléfono</label>
+              <input type="tel" id="lead-telefono" name="telefono" autocomplete="tel">
+            </div>
+            <div class="form-group">
+              <label for="lead-destino">Destino de interés</label>
+              <input type="text" id="lead-destino" name="destino">
+            </div>
+            <div class="form-group form-group--ancho">
+              <label for="lead-mensaje">Mensaje *</label>
+              <textarea id="lead-mensaje" name="mensaje" rows="4" required></textarea>
+            </div>
+          </div>
+          <div id="lead-faltantes" hidden></div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn--primary" id="btn-enviar-lead">Enviar consulta</button>
+          </div>
+          <div id="lead-estado" class="form-actions" aria-live="polite"></div>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <!-- ═══════════════ MODAL DE DETALLE ═══════════════ -->
+  <dialog id="modal-detalle" class="modal" aria-labelledby="modal-titulo">
+    <div class="modal-header">
+      <h2 id="modal-titulo">Detalle del paquete</h2>
+      <button type="button" class="btn btn--ghost btn--sm" id="btn-cerrar-modal" aria-label="Cerrar detalle">Cerrar</button>
+    </div>
+    <div class="modal-body" id="modal-body" aria-live="polite"></div>
+    <div class="modal-footer">
+      <button type="button" class="btn btn--ghost" id="btn-detalle-comparar">Agregar al comparador</button>
+      <button type="button" class="btn btn--primary" id="btn-detalle-cotizar">Agregar a cotización</button>
+    </div>
+  </dialog>
+
+  <!-- ═══════════════ FOOTER ═══════════════ -->
+  <footer class="site-footer" role="contentinfo">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <span class="logo-text">Destinos<span class="logo-accent">&amp;</span>Viajes</span>
+        <p class="footer-tagline">Tu plataforma de comparación de paquetes turísticos.</p>
+      </div>
+      <div class="footer-contact">
+        <h3 class="footer-heading">Enlaces</h3>
+        <ul role="list">
+          <li><a href="index.html">Inicio</a></li>
+          <li><a href="comparador.html">Comparador</a></li>
+          <li><a href="cotizacion.html">Cotización</a></li>
+        </ul>
+      </div>
+      <div class="footer-links">
+        <h3 class="footer-heading">Accesos</h3>
+        <ul role="list">
+          <li><a href="login.html">Vendedores</a></li>
+          <li><a href="panel.html">Empresas</a></li>
+        </ul>
+      </div>
+      <p class="footer-copy">&copy; <span id="footer-year"></span> Destinos y Viajes. Todos los derechos reservados.</p>
+    </div>
+  </footer>
+
+  <script type="module" src="js/buscador.js"></script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+﻿slug,nombre,cuit,email_contacto,website,logo,descripcion,habilitacion_numero,admin_nombre,admin_email
+noche-y-dia,Noche y Día Turismo,NO-PUBLICADO-NOCHE,consulta@nocheydiaturismo.com,https://nocheydiaturismo.com/,,Agencia de viajes y turismo. EVT. 18.658.,EVT 18.658,Administrador Noche y Día,admin.noche@demo.local
+pedraza,Pedraza Viajes y Turismo,NO-PUBLICADO-PEDRAZA,,https://pedraza.com.ar/,,Agencia de viajes y turismo. Leg. 9998.,Leg. 9998,Administrador Pedraza,admin.pedraza@demo.local
+meridiano,Meridiano Turismo,NO-PUBLICADO-MERIDIANO,,https://www.meridianoturismo.com.ar/,,Agencia de viajes y turismo. Legajo Sec. de Turismo 17998.,Legajo Sec. de Turismo 17998,Administrador Meridiano,admin.meridiano@demo.local
+oeste,Oeste Viajes,33-71915250-9,oestemeridiano@gmail.com,https://www.oesteviajes.com/,,EMPRESA MAYORISTA DE TURISMO - MOCAFINBO SRL.,MOCAFINBO SRL - CUIT 33-71915250-9,Administrador Oeste,admin.oeste@demo.local

@@ -1,0 +1,37 @@
+[
+  {
+    "id": "mock-vendedor-1",
+    "email": "vendedor@destinosyviajes.com",
+    "nombre": "Juan Vendedor",
+    "rol": "vendedor",
+    "empresa_id": "emp-noche-y-dia"
+  },
+  {
+    "id": "mock-empresa-1",
+    "email": "admin@nocheydia.com",
+    "nombre": "Admin Noche y Día",
+    "rol": "empresa",
+    "empresa_id": "emp-noche-y-dia"
+  },
+  {
+    "id": "mock-empresa-2",
+    "email": "admin@meridiano.com",
+    "nombre": "Admin Meridiano",
+    "rol": "empresa",
+    "empresa_id": "emp-meridiano"
+  },
+  {
+    "id": "mock-empresa-3",
+    "email": "admin@pedraza.com",
+    "nombre": "Admin Pedraza",
+    "rol": "empresa",
+    "empresa_id": "emp-pedraza"
+  },
+  {
+    "id": "mock-empresa-4",
+    "email": "admin@oeste.com",
+    "nombre": "Admin Oeste",
+    "rol": "empresa",
+    "empresa_id": "emp-oeste"
+  }
+]

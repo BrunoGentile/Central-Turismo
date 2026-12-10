@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Compará hasta tres paquetes turísticos por precio, destino, duración y condiciones.">
+  <title>Comparador de Paquetes — Destinos y Viajes</title>
+  <link rel="stylesheet" href="css/estilo.css">
+  <link rel="stylesheet" href="css/componentes.css">
+  <link rel="stylesheet" href="css/buscador.css">
+</head>
+<body>
+  <a class="skip-link" href="#contenido-principal">Saltar al contenido principal</a>
+
+  <header class="site-header" role="banner">
+    <div class="container header-inner">
+      <a href="index.html" class="logo" aria-label="Destinos&amp;Viajes — Inicio">
+        <span class="logo-text">Destinos<span class="logo-accent">&amp;</span>Viajes</span>
+      </a>
+      <button class="nav-toggle" aria-label="Abrir menú de navegación" aria-expanded="false" aria-controls="main-nav">
+        <span class="hamburger" aria-hidden="true"></span>
+      </button>
+      <nav id="main-nav" class="main-nav" aria-label="Navegación principal">
+        <ul class="nav-list" role="list">
+          <li><a class="nav-link" href="index.html">Inicio</a></li>
+          <li><a class="nav-link" href="index.html#buscador">Buscador</a></li>
+          <li><a class="nav-link active" href="comparador.html" aria-current="page">Comparador</a></li>
+          <li><a class="nav-link" href="cotizacion.html">Cotizar</a></li>
+          <li><a class="nav-link" href="panel.html" id="nav-panel" hidden>Panel empresa</a></li>
+          <li><a class="nav-link nav-link--cta" href="login.html" id="nav-login">Acceso</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="contenido-principal">
+    <div class="container section">
+      <p><a href="index.html#resultados">← Volver a resultados</a></p>
+      <h1 class="section-title">Comparador de paquetes</h1>
+      <p id="comparador-descripcion">Buscá un destino o elegí hasta tres paquetes de distintas agencias para verlos lado a lado.</p>
+
+      <form id="form-comparador-destino" class="search-form comparador-buscador" role="search" aria-label="Buscar destino para comparar entre agencias">
+        <div class="comparador-buscador__fila">
+          <div class="form-group">
+            <label for="comp-destino">Destino a comparar</label>
+            <input type="text" id="comp-destino" name="destino" list="comp-destinos-sugeridos" placeholder="Ej: Bariloche, Mendoza, Iguazú, Mar del Plata, Ushuaia…" autocomplete="off">
+            <datalist id="comp-destinos-sugeridos"></datalist>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn--primary">Buscar y comparar</button>
+            <button type="button" class="btn btn--ghost" id="btn-ver-todos">Ver todos</button>
+          </div>
+        </div>
+      </form>
+
+      <div id="comparador-estado" aria-live="polite"></div>
+
+      <section id="agencias-destino" class="agencias-destino" aria-label="Ofertas por agencia" hidden></section>
+
+      <div class="filtros-rapidos selector-comparacion" aria-label="Selección de paquetes">
+        <div class="selector-grupo">
+          <label for="sel1">Paquete 1</label>
+          <select id="sel1"></select>
+        </div>
+        <div class="selector-grupo">
+          <label for="sel2">Paquete 2</label>
+          <select id="sel2"></select>
+        </div>
+        <div class="selector-grupo">
+          <label for="sel3">Paquete 3</label>
+          <select id="sel3"></select>
+        </div>
+      </div>
+
+      <div class="form-actions">
+        <button type="button" class="btn btn--primary" id="btn-comparar">Comparar seleccionados</button>
+        <button type="button" class="btn btn--ghost" id="btn-cotizar">Cotizar seleccionados</button>
+        <button type="button" class="btn btn--ghost" id="btn-limpiar">Limpiar</button>
+      </div>
+
+      <div id="comparacionContainer" aria-live="polite"></div>
+    </div>
+  </main>
+
+  <footer class="site-footer" role="contentinfo">
+    <div class="container footer-copy">© <span id="footer-year"></span> Destinos y Viajes.</div>
+  </footer>
+
+  <script type="module" src="js/comparador.js"></script>
+</body>
+</html>

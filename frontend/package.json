@@ -1,0 +1,10 @@
+{
+  "name": "destinos-y-viajes-frontend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Frontend vanilla + API mock local para el MVP",
+  "scripts": {
+    "start": "node mocks/servidor.mjs",
+    "dev": "node mocks/servidor.mjs"
+  }
+}

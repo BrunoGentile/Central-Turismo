@@ -1,0 +1,34 @@
+[
+  {
+    "id": "emp-noche-y-dia",
+    "nombre": "Noche y Día Turismo",
+    "website": "https://nocheydiaturismo.com/",
+    "logo": "",
+    "descripcion": "Agencia de viajes y turismo",
+    "activa": true
+  },
+  {
+    "id": "emp-pedraza",
+    "nombre": "Pedraza Viajes y Turismo",
+    "website": "https://pedraza.com.ar/",
+    "logo": "",
+    "descripcion": "Agencia de viajes y turismo",
+    "activa": true
+  },
+  {
+    "id": "emp-meridiano",
+    "nombre": "Meridiano Turismo",
+    "website": "https://www.meridianoturismo.com.ar/",
+    "logo": "",
+    "descripcion": "Agencia de viajes y turismo",
+    "activa": true
+  },
+  {
+    "id": "emp-oeste",
+    "nombre": "Oeste Viajes",
+    "website": "https://www.oesteviajes.com/",
+    "logo": "",
+    "descripcion": "Agencia de viajes y turismo",
+    "activa": true
+  }
+]

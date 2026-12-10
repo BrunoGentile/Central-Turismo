@@ -1,0 +1,74 @@
+# Desarrollo local. Las credenciales se pasan por entorno; no hay secretos acá.
+x-backend-env: &backend-env
+  DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-dyv}:${POSTGRES_PASSWORD:?Definí POSTGRES_PASSWORD en el entorno}@db:5432/${POSTGRES_DB:-dyv}
+  JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Definí JWT_SECRET_KEY en el entorno}
+  JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
+  JWT_ACCESS_TTL: ${JWT_ACCESS_TTL:-900}
+  JWT_REFRESH_TTL: ${JWT_REFRESH_TTL:-1209600}
+  PUBLIC_APP_URL: ${PUBLIC_APP_URL:-http://localhost:4173}
+  COOKIE_SECURE: ${COOKIE_SECURE:-false}
+  CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:4173,http://127.0.0.1:4173}
+  SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-}
+  SEED_SELLER_PASSWORD: ${SEED_SELLER_PASSWORD:-}
+  SEED_SUPER_EMAIL: ${SEED_SUPER_EMAIL:-super@marketplace.local}
+  SEED_SELLER_EMAIL: ${SEED_SELLER_EMAIL:-vendedor@demo.local}
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-dyv}
+      POSTGRES_USER: ${POSTGRES_USER:-dyv}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Definí POSTGRES_PASSWORD en el entorno antes de levantar Compose}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - dyv_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-dyv} -d ${POSTGRES_DB:-dyv}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  migrate:
+    build: .
+    working_dir: /app
+    environment: *backend-env
+    depends_on:
+      db:
+        condition: service_healthy
+    command: alembic upgrade head
+
+  api:
+    build: .
+    working_dir: /app
+    environment: *backend-env
+    ports:
+      - "${API_PORT:-8000}:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
+
+  seed:
+    build: .
+    working_dir: /app
+    profiles: ["tools"]
+    environment: *backend-env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    command: python -m app.seed
+
+  vencimientos:
+    build: .
+    working_dir: /app
+    environment: *backend-env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    command: python -m app.jobs.vencer_paquetes --loop --interval 86400
+    restart: unless-stopped
+
+volumes:
+  dyv_pgdata:

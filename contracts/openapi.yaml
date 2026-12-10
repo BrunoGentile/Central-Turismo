@@ -1,0 +1,2097 @@
+openapi: 3.0.3
+info:
+  title: API Marketplace Destinos y Viajes
+  version: 1.0.0
+  summary: Contrato canónico de la API multi-tenant para paquetes turísticos en Argentina.
+  description: |
+    API REST para un marketplace B2B2C de paquetes turísticos en Argentina.
+
+    **Segmento:** el brief indicó `[SEGMENTO]` sin valor concreto. Se modela como marketplace
+    donde las empresas cargan paquetes, los vendedores freelance cotizan y registran ventas,
+    y el usuario final consulta por un link público. Confirmar el segmento comercial antes de
+    ajustar planes/suscripciones; no afecta la forma de los datos.
+
+    **Reglas transversales no negociables**
+    - Multi-tenant estricto: `tenant_id` y `empresa_id`/`vendedor_id` se derivan **siempre**
+      del token. Se ignoran los campos `tenant_id`, `empresa_id` o `vendedor_id` que vengan
+      en body/query/header. Ningún endpoint devuelve datos de otro tenant.
+    - Un recurso ajeno se responde como **404** (no 403) para no revelar existencia.
+      Un rol sin permiso se responde **403**.
+    - Contraseñas hasheadas (Argon2id/bcrypt); ningún secreto en el repositorio.
+    - Datos personales mínimos (Ley 25.326): no se registran documentos innecesarios y
+      **ningún log incluye PII** (email, teléfono, token, nombre de cliente).
+    - Los precios viajan ya finales, con impuestos incluidos, en `price` + `currency`.
+      El cliente no calcula ni agrega impuestos.
+    - Estados de paquete: `borrador`, `publicado`, `pausado`, `vencido`.
+      La búsqueda solo devuelve `publicado` **y** vigente por fecha en la consulta.
+      Un job diario marca `vencido`, pero el filtro por fecha es la fuente de verdad.
+    - La comisión se genera **solo** cuando la empresa valida la venta.
+    - Cobros: existe un stub (`POST /pagos/stub`) y una interfaz interna de proveedor;
+      no se integra ningún proveedor real hasta validarlo con contador.
+
+    **Autenticación:** `POST /auth/login` devuelve un JWT de acceso ( Bearer ) y setea una
+    cookie `refresh_token` httpOnly. `POST /auth/refresh` usa esa cookie y devuelve un nuevo
+    access token. El campo `token` en la respuesta es un alias de `access_token` para el
+    frontend existente.
+
+    **Compatibilidad con el frontend actual:** se conservan las rutas `/api/...`, los nombres
+    de campo `name`, `destination`, `services_included`, `status: active` se acepta como alias
+    de entrada de `publicado`, y `POST /empresa/paquetes/{id}/validar-venta` como atajo legacy.
+    Los estados devueltos son canónicos (`publicado`, no `active`).
+  contact:
+    name: Equipo Backend
+    email: backend@destinosyviajes.example
+  license:
+    name: Uso interno
+    url: https://example.com/license
+  x-segmento: "[SEGMENTO] (sin definir en el brief; asumido marketplace B2B2C)"
+  x-tenant-rule: "El tenant nunca se toma del cliente; se resuelve desde el JWT en cada request."
+servers:
+  - url: http://localhost:8000/api
+    description: Desarrollo local (Docker Compose)
+  - url: /api
+    description: Ruta relativa detrás de proxy inverso
+tags:
+  - name: Health
+    description: Disponibilidad del servicio.
+  - name: Auth
+    description: Login, refresh, sesión y catálogo de roles.
+  - name: Empresas
+    description: Alta pendiente, aprobación por super admin y edición propia.
+  - name: Paquetes de empresa
+    description: Gestión privada de paquetes del tenant.
+  - name: Búsqueda pública
+    description: Solo paquetes publicados y vigentes.
+  - name: Cotizaciones
+    description: Cotizaciones del vendedor y link público de solo lectura.
+  - name: Clientes del vendedor
+    description: CRUD aislado por vendedor.
+  - name: Ventas
+    description: Registro por vendedor y validación por empresa.
+  - name: Comisiones
+    description: Se generan tras la validación de la venta.
+  - name: Suscripciones
+    description: Estado del plan por vendedor, sin cobros reales.
+  - name: Pagos
+    description: Stub de proveedor, sin integración real.
+security:
+  - bearerAuth: []
+
+paths:
+  /health:
+    get:
+      tags: [Health]
+      operationId: healthCheck
+      summary: Health check
+      description: Sin autenticación; no expone datos de negocio.
+      security: []
+      responses:
+        '200':
+          description: Servicio disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      operationId: login
+      summary: Iniciar sesión
+      description: |
+        Devuelve access token y setea cookie `refresh_token` httpOnly.
+        Las contraseñas se verifican contra el hash almacenado; nunca se loguean.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Sesión iniciada
+          headers:
+            Set-Cookie:
+              description: refresh_token=...; HttpOnly; Secure; SameSite=Lax; Path=/api/auth/refresh
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenPar'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      operationId: refreshToken
+      summary: Renovar access token
+      description: Usa únicamente la cookie httpOnly `refresh_token`; el refresh token nunca vuelve en el body.
+      security:
+        - refreshCookie: []
+      responses:
+        '200':
+          description: Nuevo access token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenPar'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      operationId: logout
+      summary: Cerrar sesión
+      description: Invalida el refresh token de la cookie. El access token expira por tiempo.
+      responses:
+        '204':
+          description: Sesión cerrada
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/me:
+    get:
+      tags: [Auth]
+      operationId: currentUser
+      summary: Usuario actual y tenant resuelto
+      responses:
+        '200':
+          description: Usuario autenticado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Usuario'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/roles:
+    get:
+      tags: [Auth]
+      operationId: listRoles
+      summary: Catálogo de roles
+      security: []
+      responses:
+        '200':
+          description: Roles disponibles
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Rol'
+
+  /empresas:
+    post:
+      tags: [Empresas]
+      operationId: createEmpresa
+      summary: Alta de empresa (queda pendiente)
+      description: 'Registro público. La empresa se crea con estado pendiente y no puede publicar hasta ser aprobada.'
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmpresaCreate'
+      responses:
+        '201':
+          description: Empresa creada, pendiente de aprobación
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Empresa'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+    get:
+      tags: [Empresas]
+      operationId: listEmpresas
+      summary: Empresas aprobadas (público)
+      description: 'Solo empresas aprobadas. Se usa para el filtro empresa_id del buscador.'
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Lista de empresas aprobadas
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/EmpresaPublica'
+
+  /empresas/{empresa_id}:
+    get:
+      tags: [Empresas]
+      operationId: getEmpresa
+      summary: Detalle público de empresa aprobada
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/EmpresaId'
+      responses:
+        '200':
+          description: Empresa
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmpresaPublica'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /empresas/me:
+    get:
+      tags: [Empresas]
+      operationId: getMiEmpresa
+      summary: Empresa del token
+      responses:
+        '200':
+          description: Empresa propia
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Empresa'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Empresas]
+      operationId: updateMiEmpresa
+      summary: Editar empresa propia
+      description: Solo `empresa_admin`. No permite cambiar `tenant_id`, `estado` ni aprobación.
+      responses:
+        '200':
+          description: Empresa actualizada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Empresa'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmpresaUpdate'
+
+  /empresas/me/usuarios:
+    get:
+      tags: [Empresas]
+      operationId: listUsuariosEmpresa
+      summary: Usuarios de la empresa del token
+      responses:
+        '200':
+          description: Usuarios del tenant
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/EmpresaUsuario'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [Empresas]
+      operationId: createUsuarioEmpresa
+      summary: Alta de usuario de empresa
+      description: Solo `empresa_admin`. El tenant se toma del token; `empresa_id` del body se ignora.
+      responses:
+        '201':
+          description: Usuario creado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmpresaUsuario'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmpresaUsuarioCreate'
+
+  /empresas/me/usuarios/{usuario_id}:
+    parameters:
+      - $ref: '#/components/parameters/UsuarioId'
+    patch:
+      tags: [Empresas]
+      operationId: updateUsuarioEmpresa
+      summary: Editar usuario de la propia empresa
+      responses:
+        '200':
+          description: Usuario actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmpresaUsuario'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmpresaUsuarioUpdate'
+    delete:
+      tags: [Empresas]
+      operationId: deleteUsuarioEmpresa
+      summary: Desactivar usuario de la propia empresa
+      responses:
+        '204':
+          description: Usuario desactivado
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /admin/empresas/pendientes:
+    get:
+      tags: [Empresas]
+      operationId: listEmpresasPendientes
+      summary: Empresas pendientes de aprobación
+      description: Solo `super_admin`.
+      responses:
+        '200':
+          description: Lista de empresas pendientes
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Empresa'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /admin/empresas/{empresa_id}/aprobar:
+    post:
+      tags: [Empresas]
+      operationId: aprobarEmpresa
+      summary: Aprobar empresa
+      description: Solo `super_admin`. Habilita la carga y publicación de paquetes.
+      parameters:
+        - $ref: '#/components/parameters/EmpresaId'
+      responses:
+        '200':
+          description: Empresa aprobada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Empresa'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /admin/empresas/{empresa_id}/rechazar:
+    post:
+      tags: [Empresas]
+      operationId: rechazarEmpresa
+      summary: Rechazar empresa
+      parameters:
+        - $ref: '#/components/parameters/EmpresaId'
+      responses:
+        '200':
+          description: Empresa rechazada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Empresa'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /empresa/paquetes:
+    get:
+      tags: [Paquetes de empresa]
+      operationId: listPaquetesPropios
+      summary: Paquetes de la empresa del token
+      description: Incluye borradores, publicados, pausados y vencidos. **Nunca** incluye otras empresas.
+      parameters:
+        - name: estado
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/PaqueteEstado'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Paquetes propios
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PaquetePropio'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [Paquetes de empresa]
+      operationId: createPaquete
+      summary: Crear paquete en borrador
+      description: |
+        El paquete se crea siempre en `borrador`. `empresa_id`/`tenant_id` se derivan del token.
+        Para que aparezca en búsquedas debe llamar a `/publicar`, que valida los obligatorios.
+      responses:
+        '201':
+          description: Paquete creado en borrador
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaquetePropio'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaqueteCreate'
+
+  /empresa/paquetes/importar-csv:
+    post:
+      tags: [Paquetes de empresa]
+      operationId: importarPaquetesCSV
+      summary: Importar paquetes desde CSV
+      description: |
+        `multipart/form-data` con campo `archivo`. Todas las filas reciben el `empresa_id`
+        del token, se ignore la columna `empresa_id` del archivo. Las filas inválidas no se
+        crean y se devuelven con su número y `campos_faltantes`.
+      responses:
+        '200':
+          description: Resultado de la importación
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportacionCSVResultado'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [archivo]
+              properties:
+                archivo:
+                  type: string
+                  format: binary
+                  description: CSV UTF-8 con encabezados; ver `PaqueteCreate`.
+
+  /empresa/paquetes/{paquete_id}:
+    parameters:
+      - $ref: '#/components/parameters/PaqueteId'
+    get:
+      tags: [Paquetes de empresa]
+      operationId: getPaquetePropio
+      summary: Detalle de paquete propio
+      description: Si el paquete pertenece a otro tenant se devuelve 404.
+      responses:
+        '200':
+          description: Paquete propio
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaquetePropio'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [Paquetes de empresa]
+      operationId: updatePaquete
+      summary: Editar paquete propio
+      description: No permite cambiar `tenant_id`, `empresa_id` ni `estado`; para eso están `/publicar` y `/pausar`.
+      responses:
+        '200':
+          description: Paquete actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaquetePropio'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaqueteUpdate'
+    delete:
+      tags: [Paquetes de empresa]
+      operationId: deletePaquete
+      summary: Eliminar paquete propio
+      description: Baja lógica. Si tiene ventas validadas se rechaza con 422.
+      responses:
+        '204':
+          description: Paquete eliminado
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /empresa/paquetes/{paquete_id}/publicar:
+    post:
+      tags: [Paquetes de empresa]
+      operationId: publicarPaquete
+      summary: Publicar paquete
+      description: |
+        Valida todos los campos obligatorios. Si falta alguno responde **422** con
+        `campos_faltantes` y el paquete sigue en `borrador`. Además exige empresa aprobada,
+        vigencia coherente y `return_date >= departure_date`.
+      parameters:
+        - $ref: '#/components/parameters/PaqueteId'
+      responses:
+        '200':
+          description: Paquete publicado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaquetePropio'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /empresa/paquetes/{paquete_id}/pausar:
+    post:
+      tags: [Paquetes de empresa]
+      operationId: pausarPaquete
+      summary: Pausar paquete
+      description: Pasa a `pausado` y lo saca de la búsqueda. No puede pausarse un `vencido`.
+      parameters:
+        - $ref: '#/components/parameters/PaqueteId'
+      responses:
+        '200':
+          description: Paquete pausado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaquetePropio'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /empresa/paquetes/{paquete_id}/validar-venta:
+    post:
+      tags: [Ventas]
+      operationId: validarVentaLegacy
+      summary: Crear y validar venta (alias legacy del panel)
+      description: |
+        Compatibilidad con el panel actual: la empresa crea la venta y la valida en un paso.
+        La ruta canónica es `POST /ventas` + `POST /empresas/me/ventas/{venta_id}/validar`.
+        Igualmente genera comisión solo si el paquete es propio, está `publicado` y vigente.
+      parameters:
+        - $ref: '#/components/parameters/PaqueteId'
+      responses:
+        '201':
+          description: Venta validada y comisión generada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VentaValidadaResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VentaLegacyRequest'
+
+  /paquetes:
+    get:
+      tags: [Búsqueda pública]
+      operationId: buscarPaquetes
+      summary: Buscar paquetes publicados y vigentes
+      description: |
+        Filtra por fecha en la consulta (`vigencia_desde <= hoy <= vigencia_hasta` y
+        `departure_date` entre `fecha_desde`/`fecha_hasta`). El job diario actualiza el estado
+        a `vencido`, pero este filtro por fecha es la fuente de verdad: un vencido nunca aparece.
+        Nunca devuelve `comision_porcentaje` ni `tenant_id`.
+        `empresa_id` es un filtro público opcional, **no** un mecanismo de autorización.
+      security: []
+      parameters:
+        - name: destino
+          in: query
+          schema: { type: string }
+          description: |
+            Búsqueda textual sin distinguir mayúsculas ni acentos sobre `destination`,
+            `name`, `region` y `description`. Así "Cataratas" o "Iguazu" encuentran las
+            ofertas de Puerto Iguazú.
+        - $ref: '#/components/parameters/FechaDesde'
+        - $ref: '#/components/parameters/FechaHasta'
+        - name: pasajeros
+          in: query
+          schema: { type: integer, minimum: 1 }
+          description: Exige `max_pasajeros >= pasajeros` o que no haya límite.
+        - name: presupuesto_max
+          in: query
+          schema: { type: number, format: double, minimum: 0 }
+          description: 'price <= presupuesto_max'
+        - $ref: '#/components/parameters/TipoPaqueteFilter'
+        - $ref: '#/components/parameters/EmpresaIdFilter'
+        - $ref: '#/components/parameters/MonedaFilter'
+        - name: transporte
+          in: query
+          schema: { type: string }
+        - name: orden
+          in: query
+          schema:
+            type: string
+            enum: [fecha_salida, precio_asc, precio_desc, duracion, actualizacion]
+            default: fecha_salida
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Lista (puede estar vacía)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PaquetePublico'
+
+  /paquetes/{paquete_id}:
+    get:
+      tags: [Búsqueda pública]
+      operationId: getPaquetePublico
+      summary: Detalle público de paquete
+      description: Solo `publicado` y vigente; si no, 404. Sin comisión ni tenant.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/PaqueteId'
+      responses:
+        '200':
+          description: Paquete público
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaquetePublico'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /comparacion:
+    get:
+      tags: [Búsqueda pública]
+      operationId: compararPaquetes
+      summary: Comparar hasta 3 paquetes
+      description: |
+        Devuelve like-by-like los paquetes solicitados que estén `publicado` y vigentes.
+        Más de 3 ids responde 422 con `campos_faltantes: [{campo: ids, ...}]`.
+        Los ids no disponibles se informan en `ids_omitidos` en vez de inventar datos.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/PaqueteIds'
+      responses:
+        '200':
+          description: Paquetes comparables
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComparacionResponse'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /leads:
+    post:
+      tags: [Cotizaciones]
+      operationId: crearLead
+      summary: Enviar consulta desde el buscador
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LeadRequest'
+      responses:
+        '201':
+          description: Consulta registrada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LeadResponse'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /cotizaciones:
+    post:
+      tags: [Cotizaciones]
+      operationId: crearCotizacion
+      summary: Crear cotización (vendedor)
+      description: |
+        El `vendedor_id` y el `tenant_id` salen del token. Se guarda un snapshot de cada
+        paquete para que el link público no dependa de cambios posteriores. Se genera
+        `token_publico` y `link`. El total se recalcula en servidor; el `total_estimado`
+        enviado por el cliente es solo informativo.
+      responses:
+        '201':
+          description: Cotización guardada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cotizacion'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CotizacionCreate'
+    get:
+      tags: [Cotizaciones]
+      operationId: listarCotizaciones
+      summary: Cartera del vendedor del token
+      responses:
+        '200':
+          description: Cotizaciones propias
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Cotizacion'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /cotizaciones/{identificador}:
+    get:
+      tags: [Cotizaciones]
+      operationId: getCotizacion
+      summary: Detalle de cotización propia
+      description: Acepta `id` o `token_publico`. Otra cotización se responde 404.
+      parameters:
+        - $ref: '#/components/parameters/CotizacionId'
+      responses:
+        '200':
+          description: Cotización
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cotizacion'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /cotizaciones/{identificador}/publica:
+    get:
+      tags: [Cotizaciones]
+      operationId: getCotizacionPublica
+      summary: Link público de solo lectura
+      description: |
+        Sin autenticación. Whitelist estricta: nunca devuelve `vendedor_id`,
+        `cliente_email`, `cliente_telefono`, comisiones ni datos del panel.
+        El identificador puede ser el `token_publico` o el `id` legacy.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/CotizacionId'
+      responses:
+        '200':
+          description: Vista pública
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CotizacionPublica'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /vendedores/me/clientes:
+    get:
+      tags: [Clientes del vendedor]
+      operationId: listarClientes
+      summary: Clientes del vendedor del token
+      description: Ningún vendedor ve clientes de otro; el filtro es por `vendedor_id` del JWT.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Clientes propios
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Cliente'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [Clientes del vendedor]
+      operationId: crearCliente
+      summary: Alta de cliente
+      description: Datos personales mínimos. `vendedor_id`/`tenant_id` se derivan del token.
+      responses:
+        '201':
+          description: Cliente creado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cliente'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClienteCreate'
+
+  /vendedores/me/clientes/{cliente_id}:
+    parameters:
+      - $ref: '#/components/parameters/ClienteId'
+    get:
+      tags: [Clientes del vendedor]
+      operationId: getCliente
+      summary: Detalle de cliente propio
+      responses:
+        '200':
+          description: Cliente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cliente'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Clientes del vendedor]
+      operationId: updateCliente
+      summary: Editar cliente propio
+      responses:
+        '200':
+          description: Cliente actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cliente'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClienteUpdate'
+    delete:
+      tags: [Clientes del vendedor]
+      operationId: deleteCliente
+      summary: Baja lógica de cliente propio
+      responses:
+        '204':
+          description: Cliente eliminado
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /ventas:
+    post:
+      tags: [Ventas]
+      operationId: registrarVenta
+      summary: Vendedor registra una venta
+      description: |
+        Queda en `pendiente_validacion`. El cliente debe ser del mismo vendedor y el paquete
+        debe existir y estar publicado/vigente. **No genera comisión todavía**.
+      responses:
+        '201':
+          description: Venta registrada, pendiente de validación
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Venta'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VentaCreate'
+
+  /vendedores/me/ventas:
+    get:
+      tags: [Ventas]
+      operationId: listarVentasVendedor
+      summary: Ventas del vendedor del token
+      responses:
+        '200':
+          description: Ventas propias
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Venta'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /empresas/me/ventas:
+    get:
+      tags: [Ventas]
+      operationId: listarVentasEmpresa
+      summary: Ventas pendientes/validadas de paquetes de la empresa
+      description: Solo paquetes del tenant de la empresa.
+      responses:
+        '200':
+          description: Ventas de la empresa
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Venta'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /empresas/me/ventas/{venta_id}/validar:
+    post:
+      tags: [Ventas]
+      operationId: validarVenta
+      summary: Empresa valida la venta
+      description: |
+        Solo si la venta es de un paquete propio, está publicado y vigente.
+        Al validar se crea la **comisión** de forma atómica. Llamadas repetidas son idempotentes
+        y devuelven la misma comisión.
+      parameters:
+        - $ref: '#/components/parameters/VentaId'
+      responses:
+        '200':
+          description: Venta validada y comisión generada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VentaValidadaResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VentaValidacion'
+
+  /empresas/me/ventas/{venta_id}/rechazar:
+    post:
+      tags: [Ventas]
+      operationId: rechazarVenta
+      summary: Empresa rechaza la venta
+      description: No genera comisión. Solo para ventas en `pendiente_validacion`.
+      parameters:
+        - $ref: '#/components/parameters/VentaId'
+      responses:
+        '200':
+          description: Venta rechazada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Venta'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VentaValidacion'
+
+  /vendedores/me/comisiones:
+    get:
+      tags: [Comisiones]
+      operationId: listarMisComisiones
+      summary: Comisiones del vendedor, por mes
+      description: Solo comisiones generadas por ventas validadas del vendedor del token.
+      parameters:
+        - $ref: '#/components/parameters/Mes'
+      responses:
+        '200':
+          description: Comisiones del período
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Comision'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /admin/comisiones:
+    get:
+      tags: [Comisiones]
+      operationId: listarComisionesAdmin
+      summary: Comisiones globales (super admin)
+      parameters:
+        - $ref: '#/components/parameters/Mes'
+        - name: vendedor_id
+          in: query
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Comisiones
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Comision'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /vendedores/me/suscripcion:
+    get:
+      tags: [Suscripciones]
+      operationId: getMiSuscripcion
+      summary: Estado de suscripción del vendedor
+      description: Solo lectura. No incluye datos de cobro ni secretos del proveedor.
+      responses:
+        '200':
+          description: Suscripción
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Suscripcion'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /admin/suscripciones/{vendedor_id}:
+    patch:
+      tags: [Suscripciones]
+      operationId: updateSuscripcion
+      summary: Ajustar plan/estado del vendedor (super admin)
+      description: Cambio manual de plan; no dispara cobros reales en el MVP.
+      parameters:
+        - name: vendedor_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Suscripción actualizada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Suscripcion'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SuscripcionUpdate'
+
+  /pagos/stub:
+    post:
+      tags: [Pagos]
+      operationId: pagoStub
+      summary: Simular un cobro (stub)
+      description: |
+        Interfaz de proveedor con implementación stub. No contacta a ningún procesador,
+        no guarda tarjetas ni secretos y no cambia la suscripción. Sirve para validar el
+        contrato con contador antes de integrar un proveedor real.
+      responses:
+        '201':
+          description: Operación simulada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PagoStubResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PagoStubRequest'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT de acceso devuelto por `/auth/login` o `/auth/refresh`.
+    refreshCookie:
+      type: apiKey
+      in: cookie
+      name: refresh_token
+      description: Cookie httpOnly usada solo por `/auth/refresh`.
+
+  parameters:
+    PaqueteId:
+      name: paquete_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    EmpresaId:
+      name: empresa_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    UsuarioId:
+      name: usuario_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    ClienteId:
+      name: cliente_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    VentaId:
+      name: venta_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    CotizacionId:
+      name: identificador
+      in: path
+      required: true
+      schema: { type: string }
+      description: 'id o token_publico de la cotización.'
+    EmpresaIdFilter:
+      name: empresa_id
+      in: query
+      required: false
+      schema: { type: string, format: uuid }
+      description: Filtro público opcional; nunca autoriza.
+    TipoPaqueteFilter:
+      name: tipo_paquete
+      in: query
+      required: false
+      schema:
+        $ref: '#/components/schemas/TipoPaquete'
+    MonedaFilter:
+      name: moneda
+      in: query
+      required: false
+      schema: { type: string, pattern: '^[A-Z]{3}$' }
+    FechaDesde:
+      name: fecha_desde
+      in: query
+      required: false
+      schema: { type: string, format: date }
+      description: Fecha de salida mínima (`YYYY-MM-DD`).
+    FechaHasta:
+      name: fecha_hasta
+      in: query
+      required: false
+      schema: { type: string, format: date }
+      description: Fecha de salida máxima (`YYYY-MM-DD`).
+    PaqueteIds:
+      name: ids
+      in: query
+      required: true
+      schema:
+        type: array
+        minItems: 1
+        maxItems: 3
+        items: { type: string, format: uuid }
+      style: form
+      explode: false
+      description: Entre 1 y 3 ids de paquete separados por coma.
+    Mes:
+      name: mes
+      in: query
+      required: false
+      schema: { type: string, pattern: '^[0-9]{4}-[0-9]{2}$' }
+      description: 'YYYY-MM. Por defecto el mes actual.'
+    Limit:
+      name: limit
+      in: query
+      required: false
+      schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+    Offset:
+      name: offset
+      in: query
+      required: false
+      schema: { type: integer, minimum: 0, default: 0 }
+
+  responses:
+    BadRequest:
+      description: Solicitud mal formada
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthorized:
+      description: Falta o expiró la autenticación
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: El rol no permite la operación
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: No existe o pertenece a otro tenant (se oculta la existencia)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    UnprocessableEntity:
+      description: Validación fallida; `campos_faltantes` enumera qué falta
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+  schemas:
+    Health:
+      type: object
+      required: [ok, hora]
+      properties:
+        ok: { type: boolean, example: true }
+        hora: { type: string, format: date-time }
+
+    CampoFaltante:
+      type: object
+      required: [campo, etiqueta]
+      properties:
+        campo: { type: string, example: cliente_nombre }
+        etiqueta: { type: string, example: Nombre del cliente }
+
+    Error:
+      type: object
+      required: [mensaje]
+      properties:
+        mensaje: { type: string, example: Faltan campos obligatorios. }
+        codigo: { type: string, example: validacion_fallida }
+        campos_faltantes:
+          type: array
+          default: []
+          items:
+            $ref: '#/components/schemas/CampoFaltante'
+        detalle:
+          type: object
+          nullable: true
+          additionalProperties: true
+
+    Rol:
+      type: object
+      required: [codigo, descripcion]
+      properties:
+        codigo:
+          type: string
+          enum: [super_admin, empresa_admin, empresa_usuario, vendedor, cliente]
+        descripcion: { type: string }
+
+    Usuario:
+      type: object
+      required: [id, email, nombre, rol, roles, tenant_id, activo]
+      properties:
+        id: { type: string, format: uuid }
+        tenant_id: { type: string, format: uuid }
+        email: { type: string, format: email, description: PII; nunca se loguea. }
+        nombre: { type: string }
+        rol:
+          type: string
+          enum: [super_admin, empresa, vendedor, cliente]
+          description: Valor simple usado por el frontend existente.
+        subrol:
+          type: string
+          nullable: true
+          enum: [admin, usuario]
+          description: Se usa cuando `rol == empresa`.
+        roles:
+          type: array
+          items: { type: string, enum: [super_admin, empresa_admin, empresa_usuario, vendedor, cliente] }
+        empresa_id:
+          type: string
+          format: uuid
+          nullable: true
+        vendedor_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: Presente para vendedores freelance; se deriva del token.
+        activo: { type: boolean }
+
+    LoginRequest:
+      type: object
+      required: [email, contrasena]
+      properties:
+        email: { type: string, format: email }
+        contrasena:
+          type: string
+          minLength: 8
+          format: password
+          description: Nunca se devuelve ni se loguea; se verifica contra el hash.
+
+    TokenPar:
+      type: object
+      required: [access_token, token, token_type, expires_in, usuario]
+      properties:
+        access_token: { type: string, description: JWT Bearer. }
+        token: { type: string, description: Alias de `access_token` para el frontend actual. }
+        token_type: { type: string, enum: [Bearer] }
+        expires_in: { type: integer, example: 900, description: Segundos. }
+        refresh_expires_in: { type: integer, example: 1209600 }
+        usuario:
+          $ref: '#/components/schemas/Usuario'
+
+    Empresa:
+      type: object
+      required: [id, tenant_id, nombre, cuit, estado, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        tenant_id: { type: string, format: uuid, description: Igual a `id` para la empresa raíz. }
+        nombre: { type: string }
+        cuit: { type: string, example: '30-12345678-9' }
+        email_contacto: { type: string, format: email, nullable: true }
+        website: { type: string, nullable: true }
+        logo: { type: string, nullable: true }
+        descripcion: { type: string, nullable: true }
+        habilitacion_numero: { type: string, nullable: true }
+        estado:
+          type: string
+          enum: [pendiente, aprobada, rechazada, suspendida]
+        aprobada_en: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    EmpresaPublica:
+      type: object
+      required: [id, nombre, estado]
+      properties:
+        id: { type: string, format: uuid }
+        nombre: { type: string }
+        website: { type: string, nullable: true }
+        logo: { type: string, nullable: true }
+        descripcion: { type: string, nullable: true }
+        estado: { type: string, enum: [aprobada] }
+
+    EmpresaCreate:
+      type: object
+      required: [nombre, cuit, email_contacto]
+      properties:
+        nombre: { type: string, minLength: 2 }
+        cuit: { type: string, pattern: '^[0-9]{2}-?[0-9]{8}-?[0-9]$' }
+        email_contacto: { type: string, format: email }
+        website: { type: string }
+        logo: { type: string }
+        descripcion: { type: string }
+        habilitacion_numero: { type: string }
+
+    EmpresaUpdate:
+      type: object
+      properties:
+        nombre: { type: string, minLength: 2 }
+        website: { type: string }
+        logo: { type: string }
+        descripcion: { type: string }
+        habilitacion_numero: { type: string }
+        email_contacto: { type: string, format: email }
+
+    EmpresaUsuario:
+      type: object
+      required: [id, tenant_id, empresa_id, nombre, email, rol, activo]
+      properties:
+        id: { type: string, format: uuid }
+        tenant_id: { type: string, format: uuid }
+        empresa_id: { type: string, format: uuid }
+        nombre: { type: string }
+        email: { type: string, format: email }
+        rol: { type: string, enum: [empresa_admin, empresa_usuario] }
+        activo: { type: boolean }
+        created_at: { type: string, format: date-time }
+
+    EmpresaUsuarioCreate:
+      type: object
+      required: [nombre, email, contrasena, rol]
+      properties:
+        nombre: { type: string }
+        email: { type: string, format: email }
+        contrasena: { type: string, format: password, minLength: 8 }
+        rol: { type: string, enum: [empresa_admin, empresa_usuario] }
+
+    EmpresaUsuarioUpdate:
+      type: object
+      properties:
+        nombre: { type: string }
+        contrasena: { type: string, format: password, minLength: 8 }
+        rol: { type: string, enum: [empresa_admin, empresa_usuario] }
+        activo: { type: boolean }
+
+    PaqueteEstado:
+      type: string
+      enum: [borrador, publicado, pausado, vencido]
+      description: |
+        Entrada legacy `active` se mapea a `publicado` e `inactive` a `pausado`.
+        La salida siempre usa los cuatro valores canónicos.
+
+    TipoPaquete:
+      type: string
+      enum: [aventura, playa, crucero, naturaleza, cultural]
+
+    Moneda:
+      type: string
+      pattern: '^[A-Z]{3}$'
+      description: Código ISO 4217. El símbolo se deriva en el cliente desde este código.
+
+    Paquete:
+      type: object
+      required: [id, tenant_id, empresa_id, name, destination, status, created_at]
+      description: Formato interno/completo. La versión pública es `PaquetePublico`.
+      properties:
+        id: { type: string, format: uuid }
+        tenant_id: { type: string, format: uuid }
+        empresa_id: { type: string, format: uuid }
+        habilitacion_numero: { type: string, nullable: true }
+        name: { type: string, description: Nombre del paquete. }
+        destination: { type: string, description: Destino (texto libre). }
+        region: { type: string, nullable: true }
+        country: { type: string, nullable: true }
+        tipo_paquete:
+          $ref: '#/components/schemas/TipoPaquete'
+        departure_date: { type: string, format: date }
+        return_date: { type: string, format: date }
+        departure_month: { type: integer, minimum: 1, maximum: 12, nullable: true }
+        departure_year: { type: integer, nullable: true }
+        duration_days: { type: integer, minimum: 1 }
+        duration_nights: { type: integer, nullable: true }
+        transport: { type: string, nullable: true }
+        price:
+          type: number
+          format: double
+          minimum: 0
+          description: Precio total final con impuestos incluidos. No se suma nada en el cliente.
+        currency:
+          $ref: '#/components/schemas/Moneda'
+        price_basis: { type: string, default: por persona }
+        taxes_fees_note: { type: string, nullable: true }
+        hotel: { type: string, nullable: true }
+        meals: { type: string, nullable: true }
+        accommodation_type: { type: string, nullable: true }
+        departure_place: { type: string, nullable: true }
+        financing: { type: string, nullable: true }
+        availability: { type: string, nullable: true }
+        max_pasajeros: { type: integer, nullable: true }
+        description: { type: string, nullable: true }
+        itinerary: { type: string, nullable: true }
+        services_included: { type: string }
+        services_not_included: { type: string }
+        cancellation_conditions: { type: string }
+        vigencia_desde: { type: string, format: date }
+        vigencia_hasta: { type: string, format: date }
+        comision_porcentaje:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 100
+          description: Solo visible para el tenant dueño; nunca en búsqueda pública.
+        image: { type: string, nullable: true }
+        images:
+          type: array
+          items: { type: string }
+          default: []
+        source_url: { type: string, nullable: true }
+        status:
+          $ref: '#/components/schemas/PaqueteEstado'
+        featured: { type: boolean, default: false }
+        discount_verified: { type: boolean, default: false }
+        last_verified_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    PaqueteCreate:
+      type: object
+      required:
+        - name
+        - destination
+        - tipo_paquete
+        - departure_date
+        - return_date
+        - duration_days
+        - price
+        - currency
+        - availability
+        - services_included
+        - services_not_included
+        - cancellation_conditions
+        - vigencia_desde
+        - vigencia_hasta
+        - habilitacion_numero
+        - comision_porcentaje
+      description: |
+        `empresa_id`, `tenant_id` e `id` se ignoran si vienen en el body. El paquete se crea
+        en `borrador`; `status: active` se acepta como alias de `publicado` pero no-publica
+        hasta llamar a `/publicar`. Campos obligatorios: destino, salida y regreso, duración,
+        precio total con impuestos y moneda, qué incluye/no, política de cancelación,
+        vigencia, empresa (del token) y número de habilitación.
+      properties:
+        name: { type: string, minLength: 2 }
+        destination: { type: string, minLength: 2 }
+        region: { type: string }
+        country: { type: string }
+        tipo_paquete:
+          $ref: '#/components/schemas/TipoPaquete'
+        departure_date: { type: string, format: date }
+        return_date: { type: string, format: date }
+        duration_days: { type: integer, minimum: 1 }
+        duration_nights: { type: integer, minimum: 0 }
+        transport: { type: string }
+        price: { type: number, format: double, minimum: 0 }
+        currency:
+          $ref: '#/components/schemas/Moneda'
+        price_basis: { type: string, default: por persona }
+        taxes_fees_note: { type: string }
+        hotel: { type: string }
+        meals: { type: string }
+        accommodation_type: { type: string }
+        departure_place: { type: string }
+        financing: { type: string }
+        availability: { type: string }
+        max_pasajeros: { type: integer, minimum: 1 }
+        description: { type: string }
+        itinerary: { type: string }
+        services_included: { type: string }
+        services_not_included: { type: string }
+        cancellation_conditions: { type: string }
+        vigencia_desde: { type: string, format: date }
+        vigencia_hasta: { type: string, format: date }
+        habilitacion_numero: { type: string }
+        comision_porcentaje: { type: number, format: double, minimum: 0, maximum: 100 }
+        image: { type: string }
+        images: { type: array, items: { type: string } }
+        source_url: { type: string }
+        status:
+          type: string
+          description: 'Canonical borrador|publicado|pausado|vencido; active/inactive se aceptan como alias legacy de entrada.'
+        featured: { type: boolean }
+        discount_verified: { type: boolean }
+
+    PaqueteUpdate:
+      type: object
+      description: Todos los campos son opcionales. No permite cambiar dueño ni estado.
+      properties:
+        name: { type: string, minLength: 2 }
+        destination: { type: string, minLength: 2 }
+        region: { type: string }
+        country: { type: string }
+        tipo_paquete:
+          $ref: '#/components/schemas/TipoPaquete'
+        departure_date: { type: string, format: date }
+        return_date: { type: string, format: date }
+        duration_days: { type: integer, minimum: 1 }
+        duration_nights: { type: integer, minimum: 0 }
+        transport: { type: string }
+        price: { type: number, format: double, minimum: 0 }
+        currency:
+          $ref: '#/components/schemas/Moneda'
+        price_basis: { type: string }
+        taxes_fees_note: { type: string }
+        hotel: { type: string }
+        meals: { type: string }
+        accommodation_type: { type: string }
+        departure_place: { type: string }
+        financing: { type: string }
+        availability: { type: string }
+        max_pasajeros: { type: integer, minimum: 1 }
+        description: { type: string }
+        itinerary: { type: string }
+        services_included: { type: string }
+        services_not_included: { type: string }
+        cancellation_conditions: { type: string }
+        vigencia_desde: { type: string, format: date }
+        vigencia_hasta: { type: string, format: date }
+        habilitacion_numero: { type: string }
+        comision_porcentaje: { type: number, format: double, minimum: 0, maximum: 100 }
+        image: { type: string }
+        images: { type: array, items: { type: string } }
+        source_url: { type: string }
+        featured: { type: boolean }
+        discount_verified: { type: boolean }
+
+    PaquetePropio:
+      allOf:
+        - $ref: '#/components/schemas/Paquete'
+        - type: object
+          description: Incluye `comision_porcentaje` y `tenant_id` porque pertenece al token.
+
+    PaquetePublico:
+      type: object
+      required: [id, empresa_id, name, destination, departure_date, price, currency, status]
+      description: |
+        Whitelist pública. Nunca incluye `tenant_id`, `comision_porcentaje` ni datos
+        internos del vendedor. Los precios son finales con impuestos.
+      properties:
+        id: { type: string, format: uuid }
+        empresa_id: { type: string, format: uuid }
+        name: { type: string }
+        destination: { type: string }
+        region: { type: string, nullable: true }
+        country: { type: string, nullable: true }
+        tipo_paquete:
+          $ref: '#/components/schemas/TipoPaquete'
+        departure_date: { type: string, format: date }
+        departure_month: { type: integer, nullable: true }
+        departure_year: { type: integer, nullable: true }
+        return_date: { type: string, format: date }
+        duration_days: { type: integer }
+        duration_nights: { type: integer, nullable: true }
+        transport: { type: string, nullable: true }
+        price: { type: number, format: double }
+        currency:
+          $ref: '#/components/schemas/Moneda'
+        price_basis: { type: string }
+        taxes_fees_note: { type: string, nullable: true }
+        hotel: { type: string, nullable: true }
+        meals: { type: string, nullable: true }
+        accommodation_type: { type: string, nullable: true }
+        departure_place: { type: string, nullable: true }
+        financing: { type: string, nullable: true }
+        availability: { type: string, nullable: true }
+        max_pasajeros: { type: integer, nullable: true }
+        description: { type: string, nullable: true }
+        itinerary: { type: string, nullable: true }
+        services_included: { type: string }
+        services_not_included: { type: string }
+        cancellation_conditions: { type: string }
+        vigencia_desde: { type: string, format: date }
+        vigencia_hasta: { type: string, format: date }
+        habilitacion_numero: { type: string }
+        image: { type: string, nullable: true }
+        images: { type: array, items: { type: string } }
+        source_url: { type: string, nullable: true }
+        status: { type: string, enum: [publicado] }
+        featured: { type: boolean }
+        discount_verified: { type: boolean }
+        last_verified_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    ImportacionCSVResultado:
+      type: object
+      required: [importados, errores]
+      properties:
+        importados: { type: integer, minimum: 0 }
+        errores:
+          type: array
+          items:
+            type: object
+            required: [fila, campos_faltantes]
+            properties:
+              fila: { type: integer, description: Número de fila del CSV (encabezado = 1). }
+              campos_faltantes:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CampoFaltante'
+
+    ComparacionResponse:
+      type: object
+      required: [paquetes, solicitados, devueltos, ids_omitidos]
+      properties:
+        paquetes:
+          type: array
+          maxItems: 3
+          items:
+            $ref: '#/components/schemas/PaquetePublico'
+        solicitados: { type: integer, minimum: 1, maximum: 3 }
+        devueltos: { type: integer, minimum: 0, maximum: 3 }
+        ids_omitidos:
+          type: array
+          items: { type: string, format: uuid }
+
+    LeadRequest:
+      type: object
+      required: [nombre, email, mensaje]
+      properties:
+        nombre: { type: string, minLength: 2 }
+        email: { type: string, format: email }
+        mensaje: { type: string, minLength: 5 }
+        paquete_id: { type: string, format: uuid, nullable: true }
+      description: Datos mínimos de contacto; el servidor no logs estos valores.
+
+    LeadResponse:
+      type: object
+      required: [ok, id]
+      properties:
+        ok: { type: boolean, example: true }
+        id: { type: string, format: uuid }
+
+    CotizacionEstado:
+      type: string
+      enum: [borrador, enviada]
+
+    PaqueteSnapshot:
+      type: object
+      required: [id, name, destination, price, currency, departure_date, vigencia_desde, vigencia_hasta]
+      description: Copia inmutable al momento de guardar; evita depender del paquete vivo.
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        destination: { type: string }
+        empresa_id: { type: string, format: uuid }
+        habilitacion_numero: { type: string, nullable: true }
+        price: { type: number, format: double }
+        currency:
+          $ref: '#/components/schemas/Moneda'
+        departure_date: { type: string, format: date }
+        return_date: { type: string, format: date, nullable: true }
+        vigencia_desde: { type: string, format: date }
+        vigencia_hasta: { type: string, format: date }
+        estado_al_momento:
+          $ref: '#/components/schemas/PaqueteEstado'
+
+    CotizacionCreate:
+      type: object
+      required: [cliente_nombre, paquetes, estado]
+      properties:
+        cliente_nombre: { type: string, minLength: 2 }
+        cliente_email: { type: string, format: email, nullable: true }
+        cliente_telefono: { type: string, nullable: true }
+        cliente_id: { type: string, format: uuid, nullable: true, description: Debe ser del vendedor del token. }
+        paquetes:
+          type: array
+          minItems: 1
+          maxItems: 3
+          items: { type: string, format: uuid }
+          description: Ids de paquetes publicados/vigentes; se guarda además el snapshot.
+        notas: { type: string, nullable: true }
+        total_estimado:
+          type: number
+          format: double
+          nullable: true
+          description: Informativo; el servidor recalcula el total desde el snapshot.
+        moneda:
+          type: string
+          pattern: '^[A-Z]{3}$'
+          nullable: true
+          description: Código ISO 4217; opcional, se deriva de los paquetes si falta.
+        estado:
+          $ref: '#/components/schemas/CotizacionEstado'
+
+    Cotizacion:
+      type: object
+      required:
+        - id
+        - tenant_id
+        - vendedor_id
+        - cliente_nombre
+        - paquetes
+        - paquetes_snapshot
+        - token_publico
+        - link
+        - estado
+        - created_at
+      properties:
+        id: { type: string, format: uuid }
+        tenant_id: { type: string, format: uuid }
+        vendedor_id: { type: string, format: uuid }
+        cliente_id: { type: string, format: uuid, nullable: true }
+        cliente_nombre: { type: string }
+        cliente_email: { type: string, format: email, nullable: true }
+        cliente_telefono: { type: string, nullable: true }
+        paquetes:
+          type: array
+          items: { type: string, format: uuid }
+        paquetes_snapshot:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaqueteSnapshot'
+        notas: { type: string, nullable: true }
+        total_estimado: { type: number, format: double, nullable: true }
+        moneda:
+          $ref: '#/components/schemas/Moneda'
+        estado:
+          $ref: '#/components/schemas/CotizacionEstado'
+        token_publico: { type: string, description: Token opaco; se guarda con la cotización. }
+        link: { type: string, description: URL pública de solo lectura. }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    CotizacionPublica:
+      type: object
+      required: [id, cliente_nombre, paquetes, estado, link, created_at]
+      description: |
+        Whitelist estricta. No incluye vendedor_id, emails, teléfonos, tenant ni comisiones.
+      properties:
+        id: { type: string, format: uuid }
+        cliente_nombre: { type: string }
+        paquetes:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaqueteSnapshot'
+        notas: { type: string, nullable: true }
+        total_estimado: { type: number, format: double, nullable: true }
+        moneda:
+          $ref: '#/components/schemas/Moneda'
+        estado:
+          $ref: '#/components/schemas/CotizacionEstado'
+        link: { type: string }
+        created_at: { type: string, format: date-time }
+
+    Cliente:
+      type: object
+      required: [id, tenant_id, vendedor_id, nombre, activo, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        tenant_id: { type: string, format: uuid }
+        vendedor_id: { type: string, format: uuid }
+        nombre: { type: string }
+        email: { type: string, format: email, nullable: true }
+        telefono: { type: string, nullable: true }
+        notas: { type: string, nullable: true }
+        activo: { type: boolean, default: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    ClienteCreate:
+      type: object
+      required: [nombre]
+      properties:
+        nombre: { type: string, minLength: 2 }
+        email: { type: string, format: email }
+        telefono: { type: string }
+        notas: { type: string }
+
+    ClienteUpdate:
+      type: object
+      properties:
+        nombre: { type: string, minLength: 2 }
+        email: { type: string, format: email }
+        telefono: { type: string }
+        notas: { type: string }
+        activo: { type: boolean }
+
+    VentaEstado:
+      type: string
+      enum: [pendiente_validacion, validada, rechazada]
+
+    Venta:
+      type: object
+      required:
+        - id
+        - tenant_id
+        - vendedor_id
+        - empresa_id
+        - paquete_id
+        - monto
+        - moneda
+        - estado
+        - created_at
+      properties:
+        id: { type: string, format: uuid }
+        tenant_id: { type: string, format: uuid }
+        vendedor_id: { type: string, format: uuid }
+        empresa_id: { type: string, format: uuid }
+        paquete_id: { type: string, format: uuid }
+        cliente_id: { type: string, format: uuid, nullable: true, description: Null para ventas legacy del panel. }
+        cotizacion_id: { type: string, format: uuid, nullable: true }
+        cliente_nombre_snapshot: { type: string, nullable: true }
+        monto: { type: number, format: double, minimum: 0 }
+        moneda:
+          $ref: '#/components/schemas/Moneda'
+        estado:
+          $ref: '#/components/schemas/VentaEstado'
+        notas: { type: string, nullable: true }
+        validada_en: { type: string, format: date-time, nullable: true }
+        validada_por: { type: string, format: uuid, nullable: true }
+        created_at: { type: string, format: date-time }
+
+    VentaCreate:
+      type: object
+      required: [paquete_id, cliente_id, monto, moneda]
+      properties:
+        paquete_id: { type: string, format: uuid, description: Publicado y vigente. }
+        cliente_id: { type: string, format: uuid, description: Debe pertenecer al vendedor del token. }
+        cotizacion_id: { type: string, format: uuid, nullable: true, description: Debe ser del vendedor. }
+        monto: { type: number, format: double, minimum: 0 }
+        moneda:
+          $ref: '#/components/schemas/Moneda'
+        notas: { type: string }
+
+    VentaLegacyRequest:
+      type: object
+      required: [cliente_nombre, monto, moneda]
+      properties:
+        cliente_nombre: { type: string, minLength: 2 }
+        cliente_email: { type: string, format: email }
+        monto: { type: number, format: double, minimum: 0 }
+        moneda:
+          $ref: '#/components/schemas/Moneda'
+      description: Solo para el alias legacy del panel de empresa.
+
+    VentaValidacion:
+      type: object
+      properties:
+        notas: { type: string, nullable: true }
+        acepta_comision_porcentaje:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 100
+          nullable: true
+          description: Por defecto se usa `comision_porcentaje` del paquete.
+
+    VentaValidadaResponse:
+      type: object
+      required: [venta, comision]
+      properties:
+        venta:
+          $ref: '#/components/schemas/Venta'
+        comision:
+          $ref: '#/components/schemas/Comision'
+
+    Comision:
+      type: object
+      required:
+        - id
+        - tenant_id
+        - vendedor_id
+        - empresa_id
+        - venta_id
+        - monto_venta
+        - moneda
+        - porcentaje
+        - monto_comision
+        - mes
+        - estado
+        - generada_en
+      properties:
+        id: { type: string, format: uuid }
+        tenant_id: { type: string, format: uuid }
+        vendedor_id: { type: string, format: uuid }
+        empresa_id: { type: string, format: uuid }
+        venta_id: { type: string, format: uuid }
+        paquete_id: { type: string, format: uuid }
+        monto_venta: { type: number, format: double }
+        moneda:
+          $ref: '#/components/schemas/Moneda'
+        porcentaje: { type: number, format: double }
+        monto_comision: { type: number, format: double }
+        mes: { type: string, pattern: '^[0-9]{4}-[0-9]{2}$', description: Período de liquidación. }
+        estado: { type: string, enum: [generada, pagada, anulada] }
+        generada_en: { type: string, format: date-time }
+        pagada_en: { type: string, format: date-time, nullable: true }
+
+    Suscripcion:
+      type: object
+      required: [id, tenant_id, vendedor_id, plan, estado, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        tenant_id: { type: string, format: uuid }
+        vendedor_id: { type: string, format: uuid }
+        plan: { type: string, enum: [free, pro] }
+        estado: { type: string, enum: [activa, prueba, vencida, suspendida] }
+        renovacion: { type: string, format: date, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    SuscripcionUpdate:
+      type: object
+      properties:
+        plan: { type: string, enum: [free, pro] }
+        estado: { type: string, enum: [activa, prueba, vencida, suspendida] }
+        renovacion: { type: string, format: date }
+
+    PagoStubRequest:
+      type: object
+      required: [concepto, monto, moneda]
+      properties:
+        concepto: { type: string, minLength: 2 }
+        monto: { type: number, format: double, minimum: 0 }
+        moneda:
+          $ref: '#/components/schemas/Moneda'
+
+    PagoStubResponse:
+      type: object
+      required: [id, proveedor, estado, mensaje, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        proveedor: { type: string, enum: [stub] }
+        estado: { type: string, enum: [simulado] }
+        mensaje: { type: string, example: Operación simulada; no se realizó ningún cobro. }
+        created_at: { type: string, format: date-time }
+
+  examples:
+    ErrorValidacion:
+      value:
+        mensaje: Faltan campos obligatorios.
+        codigo: validacion_fallida
+        campos_faltantes:
+          - campo: cliente_nombre
+            etiqueta: Nombre del cliente
+          - campo: paquetes
+            etiqueta: Al menos un paquete
+    CotizacionPublicaEjemplo:
+      value:
+        id: 9f1b2c3d-4e5f-4a6b-8c7d-1e2f3a4b5c6d
+        cliente_nombre: Ana Pérez
+        paquetes: []
+        estado: enviada
+        link: https://example.com/c/cot-9f1b2c3d
+        created_at: '2026-11-28T12:00:00Z'

@@ -1,0 +1,26 @@
+Migraciones Alembic del marketplace.
+
+- `DATABASE_URL` es obligatoria; no hay credenciales en el repositorio.
+- La revisión `0001` crea el esquema completo: tenants, usuarios, empresas,
+  vendedores, clientes, paquetes, leads, cotizaciones, ventas, comisiones,
+  suscripciones y pagos_stub.
+- Toda tabla de negocio incluye `tenant_id` NOT NULL con FK a `tenants`.
+- Los triggers `trg_venta_auditoria` y `trg_comision_auditoria` escriben las
+  tablas de auditoría sin guardar PII en `detalle` (solo ids y estados).
+- El actor se toma de `current_setting('app.usuario_id', true)`, que la API
+  debe setear por transacción. Nunca se loguea email/teléfono/token.
+
+Comandos (desde /backend):
+
+    # Credenciales solo en el entorno, nunca en el repo:
+    #   $env:POSTGRES_PASSWORD = "..."
+    #   $env:DATABASE_URL = "postgresql+psycopg://dyv:...localhost:5432/dyv"
+    docker compose up -d db
+    alembic upgrade head
+
+    alembic downgrade -1
+    alembic revision --autogenerate -m "cambio"
+
+También se puede levantar solo la migración con:
+
+    docker compose run --rm migrate
